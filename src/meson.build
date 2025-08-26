@@ -13,6 +13,10 @@ if sheenbidi.found()
     config_h.set('RAQM_SHEENBIDI', 1)
 endif
 
+if freetype.found()
+    config_h.set('RAQM_FREETYPE', 1)
+endif
+
 configure_file(output: 'config.h', configuration: config_h)
 
 version_h = configuration_data()

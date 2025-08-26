@@ -24,14 +24,26 @@
 #ifdef __GNUC__ 
 #define  _DEFAULT_SOURCE
 #endif
+
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
+
 #include <assert.h>
 #include <errno.h>
 #include <locale.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <hb.h>
 
 #include "raqm.h"
+
+#ifdef RAQM_FREETYPE
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#endif
 
 static char *text = NULL;
 static char *font = NULL;
@@ -136,9 +148,13 @@ has_requirement (char *req)
 
   if (strcmp (req, "FT_") > 0)
   {
+#ifdef RAQM_FREETYPE
     long req_ver = strtol (req + strlen ("FT_"), NULL, 10);
     long ver = FREETYPE_MAJOR*10000 + FREETYPE_MINOR*100 + FREETYPE_PATCH;
     return ver >= req_ver;
+#else
+    return false;  /* FreeType not available */
+#endif
   }
 
   fprintf (stderr, "Unknown requirement: %s\n", req);
@@ -148,8 +164,10 @@ has_requirement (char *req)
 int
 main (int argc, char **argv)
 {
+#ifdef RAQM_FREETYPE
   FT_Library library;
   FT_Face face;
+#endif
 
   raqm_t *rq;
   raqm_glyph_t *glyphs;
@@ -198,6 +216,9 @@ main (int argc, char **argv)
   rq = raqm_create ();
   assert (raqm_set_text_utf8 (rq, text, strlen (text)));
   assert (raqm_set_par_direction (rq, dir));
+
+  /* Font loading section */
+#ifdef RAQM_FREETYPE
   assert (!FT_Init_FreeType (&library));
 
   if (fonts)
@@ -216,6 +237,41 @@ main (int argc, char **argv)
     assert (!FT_Set_Char_Size (face, face->units_per_EM, 0, 0, 0));
     assert (raqm_set_freetype_face (rq, face));
   }
+#else
+  /* FreeType not available - use HarfBuzz native font loading */
+  if (fonts)
+  {
+    for (char *tok = strtok (fonts, ","); tok; tok = strtok (NULL, ","))
+    {
+      int start, length;
+      hb_face_t *hb_face = hb_face_create_from_file_or_fail (tok, 0);
+      if (hb_face == hb_face_get_empty()) {
+        fprintf(stderr, "Could not load font file: %s\n", tok);
+        raqm_destroy (rq);
+        free (text);
+        return 1;
+      }
+      hb_font_t *hb_font = hb_font_create (hb_face);
+      start = atoi (strtok (NULL, ","));
+      length = atoi (strtok (NULL, ","));
+      assert (raqm_set_harfbuzz_font_range(rq, hb_font, start, length));
+      hb_font_destroy (hb_font);
+      hb_face_destroy (hb_face);
+    }
+  } else {
+    hb_face_t *hb_face = hb_face_create_from_file_or_fail (font, 0);
+    if (hb_face == hb_face_get_empty()) {
+      fprintf(stderr, "Could not load font file: %s\n", font);
+      raqm_destroy (rq);
+      free (text);
+      return 1;
+    }
+    hb_font_t *hb_font = hb_font_create (hb_face);
+    assert (raqm_set_harfbuzz_font (rq, hb_font));
+    hb_font_destroy (hb_font);
+    hb_face_destroy (hb_face);
+  }
+#endif
 
   if (languages)
   {
@@ -279,8 +335,10 @@ main (int argc, char **argv)
 
   free (text);
   raqm_destroy (rq);
+#ifdef RAQM_FREETYPE
   FT_Done_Face (face);
   FT_Done_FreeType (library);
+#endif
 
   return 0;
 }

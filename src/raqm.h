@@ -36,8 +36,11 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <hb.h>
+#ifdef RAQM_FREETYPE
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -82,7 +85,8 @@ typedef enum
  * @x_offset: the horizontal movement of the glyph from the current point.
  * @y_offset: the vertical movement of the glyph from the current point.
  * @cluster: the index of the original character in the input text.
- * @ftface: the @FT_Face of the glyph.
+ * @ftface: the @FT_Face of the glyph (only available when compiled with FreeType).
+ * @hbfont: the @hb_font_t of the glyph (only available when compiled without FreeType).
  *
  * The structure that holds information about output glyphs, returned from
  * raqm_get_glyphs().
@@ -94,7 +98,11 @@ typedef struct raqm_glyph_t {
     int x_offset;
     int y_offset;
     uint32_t cluster;
+#ifdef RAQM_FREETYPE
     FT_Face ftface;
+#else
+    hb_font_t *hbfont;  /* HarfBuzz font in non-FreeType mode */
+#endif
 } raqm_glyph_t;
 
 RAQM_API raqm_t *
@@ -138,6 +146,7 @@ raqm_add_font_feature  (raqm_t     *rq,
                         const char *feature,
                         int         len);
 
+#ifdef RAQM_FREETYPE
 RAQM_API bool
 raqm_set_freetype_face (raqm_t *rq,
                         FT_Face face);
@@ -157,6 +166,19 @@ raqm_set_freetype_load_flags_range (raqm_t *rq,
                                     int     flags,
                                     size_t  start,
                                     size_t  len);
+#endif
+
+#ifndef RAQM_FREETYPE
+RAQM_API bool
+raqm_set_harfbuzz_font (raqm_t *rq,
+                        hb_font_t *hb_font);
+
+RAQM_API bool
+raqm_set_harfbuzz_font_range (raqm_t *rq,
+                              hb_font_t *hb_font,
+                              size_t  start,
+                              size_t  len);
+#endif
 
 RAQM_API bool
 raqm_set_letter_spacing_range(raqm_t *rq,

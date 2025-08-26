@@ -7,6 +7,7 @@ raqm_test = executable(
     link_with: libraqm_test,
     override_options: ['b_ndebug=false'],
     dependencies: deps,
+    c_args: ['-DHAVE_CONFIG_H'],
     install: false,
 )
 

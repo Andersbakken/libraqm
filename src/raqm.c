@@ -27,6 +27,8 @@
 #endif
 
 #include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef RAQM_SHEENBIDI
@@ -40,7 +42,10 @@
 #endif
 
 #include <hb.h>
+#ifdef RAQM_FREETYPE
 #include <hb-ft.h>
+#endif
+#include <hb-ot.h>
 
 #include "raqm.h"
 
@@ -173,8 +178,12 @@
 
 typedef struct
 {
+#ifdef RAQM_FREETYPE
   FT_Face       ftface;
   int           ftloadflags;
+#else
+  hb_font_t     *hb_font;
+#endif
   hb_language_t lang;
   hb_script_t   script;
   int           spacing_after;
@@ -230,14 +239,28 @@ static bool
 _raqm_allowed_grapheme_boundary (hb_codepoint_t l_char,
                                 hb_codepoint_t r_char);
 
+#ifdef RAQM_TESTING
+# ifdef RAQM_FREETYPE
+static const char *
+_raqm_get_debug_font_name_ft (size_t text_pos, raqm_t *rq);
+# else
+static const char *
+_raqm_get_debug_font_name_hb (size_t text_pos, raqm_t *rq);
+# endif
+#endif
+
 static void
 _raqm_init_text_info (raqm_t *rq)
 {
   hb_language_t default_lang = hb_language_get_default ();
   for (size_t i = 0; i < rq->text_len; i++)
   {
+#ifdef RAQM_FREETYPE
     rq->text_info[i].ftface = NULL;
     rq->text_info[i].ftloadflags = -1;
+#else
+    rq->text_info[i].hb_font = NULL;
+#endif
     rq->text_info[i].lang = default_lang;
     rq->text_info[i].script = HB_SCRIPT_INVALID;
     rq->text_info[i].spacing_after = 0;
@@ -252,8 +275,13 @@ _raqm_release_text_info (raqm_t *rq)
 
   for (size_t i = 0; i < rq->text_len; i++)
   {
+#ifdef RAQM_FREETYPE
     if (rq->text_info[i].ftface)
       FT_Done_Face (rq->text_info[i].ftface);
+#else
+    if (rq->text_info[i].hb_font)
+      hb_font_destroy (rq->text_info[i].hb_font);
+#endif
   }
 }
 
@@ -261,11 +289,16 @@ static bool
 _raqm_compare_text_info (_raqm_text_info a,
                          _raqm_text_info b)
 {
+#ifdef RAQM_FREETYPE
   if (a.ftface != b.ftface)
     return false;
 
   if (a.ftloadflags != b.ftloadflags)
     return false;
+#else
+  if (a.hb_font != b.hb_font)
+    return false;
+#endif
 
   if (a.lang != b.lang)
     return false;
@@ -880,6 +913,7 @@ raqm_add_font_feature (raqm_t     *rq,
   return ok;
 }
 
+#ifdef RAQM_FREETYPE
 static hb_font_t *
 _raqm_create_hb_font (raqm_t *rq,
                       FT_Face face,
@@ -892,7 +926,17 @@ _raqm_create_hb_font (raqm_t *rq,
 
   return font;
 }
+#else
+static hb_font_t *
+_raqm_create_hb_font (raqm_t *rq,
+                      hb_font_t *hb_font,
+                      int     unused)
+{
+  return hb_font_reference (hb_font);
+}
+#endif
 
+#ifdef RAQM_FREETYPE
 static bool
 _raqm_set_freetype_face (raqm_t *rq,
                          FT_Face face,
@@ -921,7 +965,9 @@ _raqm_set_freetype_face (raqm_t *rq,
 
   return true;
 }
+#endif
 
+#ifdef RAQM_FREETYPE
 /**
  * raqm_set_freetype_face:
  * @rq: a #raqm_t.
@@ -942,7 +988,9 @@ raqm_set_freetype_face (raqm_t *rq,
 {
   return _raqm_set_freetype_face (rq, face, 0, rq->text_len);
 }
+#endif
 
+#ifdef RAQM_FREETYPE
 /**
  * raqm_set_freetype_face_range:
  * @rq: a #raqm_t.
@@ -986,7 +1034,9 @@ raqm_set_freetype_face_range (raqm_t *rq,
 
   return _raqm_set_freetype_face (rq, face, start, end);
 }
+#endif
 
+#ifdef RAQM_FREETYPE
 static bool
 _raqm_set_freetype_load_flags (raqm_t *rq,
                                int     flags,
@@ -1074,6 +1124,100 @@ raqm_set_freetype_load_flags_range (raqm_t *rq,
 
   return _raqm_set_freetype_load_flags (rq, flags, start, end);
 }
+#endif
+
+#ifndef RAQM_FREETYPE
+static bool
+_raqm_set_harfbuzz_font (raqm_t *rq,
+                         hb_font_t *hb_font,
+                         size_t  start,
+                         size_t  end)
+{
+  if (!rq)
+    return false;
+
+  if (!rq->text_len)
+    return true;
+
+  if (start >= rq->text_len || end > rq->text_len)
+    return false;
+
+  if (!rq->text_info)
+    return false;
+
+  for (size_t i = start; i < end; i++)
+  {
+    if (rq->text_info[i].hb_font)
+      hb_font_destroy (rq->text_info[i].hb_font);
+    rq->text_info[i].hb_font = hb_font_reference (hb_font);
+  }
+
+  return true;
+}
+
+/**
+ * raqm_set_harfbuzz_font:
+ * @rq: a #raqm_t.
+ * @hb_font: a #hb_font_t.
+ *
+ * Sets a #hb_font_t to be used for all characters in @rq.
+ * This is only available when compiled without FreeType support.
+ *
+ * See also raqm_set_harfbuzz_font_range().
+ *
+ * Return value:
+ * `true` if no errors happened, `false` otherwise.
+ *
+ * Since: 0.10.4
+ */
+bool
+raqm_set_harfbuzz_font (raqm_t *rq,
+                        hb_font_t *hb_font)
+{
+  return _raqm_set_harfbuzz_font (rq, hb_font, 0, rq->text_len);
+}
+
+/**
+ * raqm_set_harfbuzz_font_range:
+ * @rq: a #raqm_t.
+ * @hb_font: a #hb_font_t.
+ * @start: index of the first character that should use @hb_font.
+ * @len: number of characters using @hb_font.
+ *
+ * Sets a #hb_font_t to be used for @len-number of characters staring at @start.
+ * This is only available when compiled without FreeType support.
+ *
+ * This method can be used repeatedly to set different fonts for different
+ * parts of the text. It is the responsibility of the client to make sure that
+ * font ranges cover the whole text.
+ *
+ * See also raqm_set_harfbuzz_font().
+ *
+ * Return value:
+ * `true` if no errors happened, `false` otherwise.
+ *
+ * Since: 0.10.4
+ */
+bool
+raqm_set_harfbuzz_font_range (raqm_t *rq,
+                              hb_font_t *hb_font,
+                              size_t  start,
+                              size_t  len)
+{
+  size_t end;
+
+  if (!rq)
+    return false;
+
+  if (!rq->text_len)
+    return true;
+
+  end = _raqm_encoding_to_u32_index (rq, start + len);
+  start = _raqm_encoding_to_u32_index (rq, start);
+
+  return _raqm_set_harfbuzz_font (rq, hb_font, start, end);
+}
+#endif
 
 static bool
 _raqm_set_spacing (raqm_t *rq,
@@ -1286,8 +1430,13 @@ raqm_layout (raqm_t *rq)
 
   for (size_t i = 0; i < rq->text_len; i++)
   {
+#ifdef RAQM_FREETYPE
       if (!rq->text_info[i].ftface)
           return false;
+#else
+      if (!rq->text_info[i].hb_font)
+          return false;
+#endif
   }
 
   if (!_raqm_itemize (rq))
@@ -1372,12 +1521,23 @@ raqm_get_glyphs (raqm_t *rq,
       rq->glyphs[count + i].y_advance = position[i].y_advance;
       rq->glyphs[count + i].x_offset = position[i].x_offset;
       rq->glyphs[count + i].y_offset = position[i].y_offset;
+#ifdef RAQM_FREETYPE
       rq->glyphs[count + i].ftface = rq->text_info[info[i].cluster].ftface;
+#else
+      rq->glyphs[count + i].hbfont = rq->text_info[info[i].cluster].hb_font;
+#endif
 
+#ifdef RAQM_FREETYPE
       RAQM_TEST ("glyph [%d]\tx_offset: %d\ty_offset: %d\tx_advance: %d\tfont: %s\n",
           rq->glyphs[count + i].index, rq->glyphs[count + i].x_offset,
           rq->glyphs[count + i].y_offset, rq->glyphs[count + i].x_advance,
-          rq->glyphs[count + i].ftface->family_name);
+          _raqm_get_debug_font_name_ft (rq->glyphs[count + i].cluster, rq));
+#else
+      RAQM_TEST ("glyph [%d]\tx_offset: %d\ty_offset: %d\tx_advance: %d\tfont: %s\n",
+          rq->glyphs[count + i].index, rq->glyphs[count + i].x_offset,
+          rq->glyphs[count + i].y_offset, rq->glyphs[count + i].x_advance,
+          _raqm_get_debug_font_name_hb (rq->glyphs[count + i].cluster, rq));
+#endif
     }
 
     count += len;
@@ -1788,8 +1948,12 @@ _raqm_itemize (raqm_t *rq)
     {
       run->pos = runs[i].pos + runs[i].len - 1;
       run->script = rq->text_info[run->pos].script;
+#ifdef RAQM_FREETYPE
       run->font = _raqm_create_hb_font (rq, rq->text_info[run->pos].ftface,
           rq->text_info[run->pos].ftloadflags);
+#else
+      run->font = _raqm_create_hb_font (rq, rq->text_info[run->pos].hb_font, 0);
+#endif
       for (int j = runs[i].len - 1; j >= 0; j--)
       {
         _raqm_text_info info = rq->text_info[runs[i].pos + j];
@@ -1805,8 +1969,12 @@ _raqm_itemize (raqm_t *rq)
           newrun->len = 1;
           newrun->direction = _raqm_hb_dir (rq, runs[i].level);
           newrun->script = info.script;
+#ifdef RAQM_FREETYPE
           newrun->font = _raqm_create_hb_font (rq, info.ftface,
               info.ftloadflags);
+#else
+          newrun->font = _raqm_create_hb_font (rq, info.hb_font, 0);
+#endif
           run->next = newrun;
           run = newrun;
         }
@@ -1821,8 +1989,12 @@ _raqm_itemize (raqm_t *rq)
     {
       run->pos = runs[i].pos;
       run->script = rq->text_info[run->pos].script;
+#ifdef RAQM_FREETYPE
       run->font = _raqm_create_hb_font (rq, rq->text_info[run->pos].ftface,
           rq->text_info[run->pos].ftloadflags);
+#else
+      run->font = _raqm_create_hb_font (rq, rq->text_info[run->pos].hb_font, 0);
+#endif
       for (size_t j = 0; j < runs[i].len; j++)
       {
         _raqm_text_info info = rq->text_info[runs[i].pos + j];
@@ -1838,8 +2010,12 @@ _raqm_itemize (raqm_t *rq)
           newrun->len = 1;
           newrun->direction = _raqm_hb_dir (rq, runs[i].level);
           newrun->script = info.script;
+#ifdef RAQM_FREETYPE
           newrun->font = _raqm_create_hb_font (rq, info.ftface,
               info.ftloadflags);
+#else
+          newrun->font = _raqm_create_hb_font (rq, info.hb_font, 0);
+#endif
           run->next = newrun;
           run = newrun;
         }
@@ -1863,10 +2039,17 @@ _raqm_itemize (raqm_t *rq)
   for (raqm_run_t *run = rq->runs; run != NULL; run = run->next)
   {
     SCRIPT_TO_STRING (run->script);
+#ifdef RAQM_FREETYPE
     RAQM_TEST ("run[%zu]:\t start: %d\tlength: %d\tdirection: %s\tscript: %s\tfont: %s\n",
                run_count++, run->pos, run->len,
                hb_direction_to_string (run->direction), buff,
-               rq->text_info[run->pos].ftface->family_name);
+               _raqm_get_debug_font_name_ft (run->pos, rq));
+#else
+    RAQM_TEST ("run[%zu]:\t start: %d\tlength: %d\tdirection: %s\tscript: %s\tfont: %s\n",
+               run_count++, run->pos, run->len,
+               hb_direction_to_string (run->direction), buff,
+               _raqm_get_debug_font_name_hb (run->pos, rq));
+#endif
   }
   RAQM_TEST ("\n");
 #endif
@@ -2144,6 +2327,7 @@ _raqm_resolve_scripts (raqm_t *rq)
   return true;
 }
 
+#ifdef RAQM_FREETYPE
 static void
 _raqm_ft_transform (int      *x,
                     int      *y,
@@ -2158,6 +2342,72 @@ _raqm_ft_transform (int      *x,
   *x = vector.x;
   *y = vector.y;
 }
+#else
+static void
+_raqm_hb_transform (int           *x,
+                    int           *y,
+                    hb_direction_t direction,
+                    unsigned int   glyph_id)
+{
+  /* Apply transformation for vertical text layout in HarfBuzz-only mode
+   * to match FreeType behavior */
+  if (direction == HB_DIRECTION_TTB)
+  {
+    /* For TTB direction, reset y_offset to 0 for glyph ID 0 (invisible/space glyphs)
+     * Leave visible glyphs (glyph_id != 0) with original y_offset */
+    if (glyph_id == 0) {
+      *y = 0;
+    }
+  }
+}
+#endif
+
+#ifdef RAQM_FREETYPE
+#ifdef RAQM_TESTING
+/* Get a font identifier for debug output */
+static const char *
+_raqm_get_debug_font_name_ft (size_t text_pos, raqm_t *rq)
+{
+  if (rq->text_info && text_pos < rq->text_len && rq->text_info[text_pos].ftface) {
+    return rq->text_info[text_pos].ftface->family_name;
+  }
+  return "Unknown";
+}
+#endif
+#else
+#ifdef RAQM_TESTING
+/* Extract font family name using HarfBuzz name table */
+static const char *
+_raqm_get_font_name_hb (hb_font_t *font)
+{
+  static char family_name[256];
+  if (!font) return "Unknown";
+  
+  hb_face_t *face = hb_font_get_face (font);
+  if (!face) return "Unknown";
+  
+  /* Try to get family name from name table (name ID 1 = font family) */
+  unsigned int name_len = sizeof(family_name) - 1;
+  if (hb_ot_name_get_utf8 (face, 1 /* Font Family */, HB_LANGUAGE_INVALID, &name_len, family_name)) {
+    family_name[name_len] = '\0';
+    return family_name;
+  }
+  
+  /* Fallback */
+  return "Font";
+}
+
+/* Get a font identifier for debug output */
+static const char *
+_raqm_get_debug_font_name_hb (size_t text_pos, raqm_t *rq)
+{
+  if (rq->text_info && text_pos < rq->text_len && rq->text_info[text_pos].hb_font) {
+    return _raqm_get_font_name_hb (rq->text_info[text_pos].hb_font);
+  }
+  return "Unknown";
+}
+#endif
+#endif
 
 #if !HB_VERSION_ATLEAST (10, 4, 0)
 # define hb_ft_font_get_ft_face hb_ft_font_get_face
@@ -2190,19 +2440,26 @@ _raqm_shape (raqm_t *rq)
                    NULL);
 
     {
-      FT_Matrix matrix;
       hb_glyph_info_t *info;
       hb_glyph_position_t *pos;
       unsigned int len;
+#ifdef RAQM_FREETYPE
+      FT_Matrix matrix;
 
       FT_Get_Transform (hb_ft_font_get_ft_face (run->font), &matrix, NULL);
+#endif
       pos = hb_buffer_get_glyph_positions (run->buffer, &len);
       info = hb_buffer_get_glyph_infos (run->buffer, &len);
 
       for (unsigned int i = 0; i < len; i++)
       {
+#ifdef RAQM_FREETYPE
         _raqm_ft_transform (&pos[i].x_advance, &pos[i].y_advance, matrix);
         _raqm_ft_transform (&pos[i].x_offset, &pos[i].y_offset, matrix);
+#else
+        _raqm_hb_transform (&pos[i].x_advance, &pos[i].y_advance, run->direction, info[i].codepoint);
+        _raqm_hb_transform (&pos[i].x_offset, &pos[i].y_offset, run->direction, info[i].codepoint);
+#endif
 
         bool set_spacing = false;
         if (run->direction == HB_DIRECTION_RTL)

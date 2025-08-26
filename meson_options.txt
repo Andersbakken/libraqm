@@ -11,3 +11,10 @@ option(
     type: 'boolean',
     value: false,
 )
+
+option(
+    'freetype',
+    description: 'Enable FreeType support for font loading',
+    type: 'boolean',
+    value: true,
+)
